@@ -1,0 +1,82 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#faf7ef"><title>ういた貯金</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf7ef;color:#253e32;font:16px/1.5 system-ui,sans-serif}main{max-width:540px;margin:auto;padding:25px 18px 48px}h1{font-size:23px;margin:0 0 20px}h2{font-size:18px;margin:0}section{margin:18px 0;padding:20px;background:#fffefa;border:1px solid #deddd0;border-radius:20px}.balance{background:#224c3e;color:#fff7dc;border:none}.amount{font-size:46px;font-weight:800;letter-spacing:-2px}.amount small{font-size:20px;letter-spacing:0}.head,.subtotal,.line,.action{display:flex;justify-content:space-between;align-items:center;gap:8px}.head{margin-bottom:14px}.action,summary,button{cursor:pointer}button,input{font:inherit}button{color:inherit}.action{width:100%;padding:14px 12px;margin:8px 0;border:1px solid #d6d9cd;border-radius:13px;background:#faf9f4;text-align:left;font-weight:650}.action span:last-child{white-space:nowrap}.action[aria-pressed=true]{background:#d7ecd9;color:#215537;border-color:#8ab593;cursor:default}.subtotal{border-top:1px dashed #bcc7ba;padding-top:14px;margin-top:16px}.subtotal b{font-size:24px}.entry{background:#f4f1e8;border-radius:12px;padding:12px;margin-top:12px}details label{display:block;margin:12px 0}input:not([type=checkbox]){display:block;width:100%;padding:9px;background:white;color:inherit;border:1px solid #b6c2b4;border-radius:8px}.submit{width:100%;background:#f4bf64;border:0;padding:12px;border-radius:9px;font-weight:bold}.quiet,small{color:#526657}.balance small{color:inherit}.quiet{font-size:13px;margin-top:12px}.line{padding:7px 0}.line button{background:transparent;border:0;text-decoration:underline}.line span:first-child{flex:1;overflow-wrap:anywhere}.date{font-weight:bold;margin:16px 0 4px}.flash{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#214b3c;color:white;border-radius:30px;padding:10px 22px;pointer-events:none;white-space:nowrap}.flash:empty{display:none}@media(prefers-reduced-motion:no-preference){.pop{animation:pop .45s ease-out}@keyframes pop{from{opacity:.1;translate:0 12px}to{opacity:1;translate:0 0}}}
+.manage{display:grid;grid-template-columns:minmax(70px,1fr) auto auto;gap:8px;align-items:center;margin:12px 0}.manage strong{grid-column:1/-1}.manage button{padding:8px;border:1px solid #ccd4c9;border-radius:8px;background:#faf9f4}.manage label{grid-column:1/-1;margin:0}select{font:inherit;padding:6px 10px;border-radius:8px;background:white}</style><main><h1>🪙 ういた貯金</h1><section class="balance">今月浮いたお金<div class="amount"><span id="month">0</span> <small>円</small></div><span id="lifetime"></span></section>
+<section><div class="head"><h2 id="heading">今日のボタン</h2></div><div id="buttons"></div>
+<details class="entry" id="custom"><summary>＋ 自分で入力</summary><form id="form"><label>何で浮いた？（任意）<input id="label" maxlength="60" placeholder="例：コーヒーを家で淹れた"></label><label>いくら浮いた？（円）<input id="value" required type="number" min="1" max="99999999" step="1" inputmode="numeric"></label><label><input type="checkbox" id="pin"> 次からもボタンにする</label><div id="iconSlot" hidden></div><button class="submit" id="submit">記録する</button></form></details>
+<div class="subtotal"><span id="dayCaption">今日の合計</span><b id="sum"></b></div>
+<details class="quiet"><summary>日付・お昼の金額を変える</summary><label>記録する日<input type="date" id="day" required></label><label>お昼を外で買った場合（円）<input type="number" id="price" value="500" min="0" max="99999999" required></label><label>材料費・買い足し（円）<input type="number" id="cost" value="0" min="0" max="99999999" required></label></details><details class="quiet"><summary>ボタンの設定（アイコン・金額・削除）</summary><small>金額の変更は次に記録する分から反映されます。</small><div id="settings"></div></details></section>
+<section><h2>これまでの記録</h2><div id="history"></div></section><small>記録はこのブラウザに保存されます。</small><div id="notice" class="flash" role="status"></div></main>
+<script>
+const el=id=>document.getElementById(id);
+const key='uita-pocket-v2',base=[['lunch','🍙','ごはんとスープ持参',500],['water','💧','水筒を持参',100],['snack','🍪','お菓子を買わなかった',150]];
+function today(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function read(){const raw=localStorage.getItem(key);if(raw)return JSON.parse(raw);const old=JSON.parse(localStorage.getItem('ohiru-pocket-v1')||'{}');return {pins:[],rows:Object.entries(old).map(([date,amount])=>({date,amount,id:'old-'+date,type:'lunch',name:base[0][2]}))}}
+const yen=n=>n.toLocaleString('ja-JP')+'円',sum=rows=>rows.reduce((n,r)=>n+r.amount,0);
+const day=el('day');day.max=day.value=today();
+let timer;
+function notify(msg){const n=el('notice');n.textContent=msg;n.classList.remove('pop');void n.offsetWidth;n.classList.add('pop');clearTimeout(timer);timer=setTimeout(()=>n.textContent='',2200)}
+function save(data,msg){try{localStorage.setItem(key,JSON.stringify(data))}catch{notify('保存できませんでした');return false}render();notify(msg);return true}
+function money(type,amount){return type==='lunch'?el('price').valueAsNumber-el('cost').valueAsNumber:amount}
+function usable(type){return day.checkValidity()&&(type!=='lunch'||(el('price').checkValidity()&&el('cost').checkValidity()))}
+let audioContext;
+async function coinSound(){
+ const Audio=window.AudioContext||window.webkitAudioContext;
+ if(!Audio)return;
+ audioContext??=new Audio();
+ if(audioContext.state!=='running')await audioContext.resume();
+ const start=audioContext.currentTime;
+ for(const [hz,delay,length] of [[1175,0,.075],[1760,.055,.17]]){
+  const tone=audioContext.createOscillator(),gain=audioContext.createGain(),t=start+delay;
+  tone.frequency.value=hz;gain.gain.setValueAtTime(.0001,t);
+  gain.gain.exponentialRampToValueAtTime(.056,t+.006);gain.gain.exponentialRampToValueAtTime(.0001,t+length);
+  tone.connect(gain);gain.connect(audioContext.destination);tone.start(t);tone.stop(t+length+.01);
+  tone.onended=()=>{tone.disconnect();gain.disconnect()};
+ }
+}
+function record(data,type,name,amount){if(!usable(type))return false;if(type&&data.rows.some(r=>r.date===day.value&&r.type===type)){render();return false}data.rows.push({id:crypto.randomUUID(),date:day.value,type,name,amount});const saved=save(data,(amount>=0?'＋':'')+yen(amount)+' を記録！');if(saved)coinSound().catch(()=>{});return saved}
+function span(s){const node=document.createElement('span');node.textContent=s;return node}
+function presets(data){
+ return [...base,...data.pins].filter(([id])=>!data.hidden?.includes(id)).map(([id,icon,name,amount])=>[id,icon,name,data.amounts?.[id]??amount]);
+}
+const icons=['🪙','☕','🍵','🥤','🍙','🥪','🍪','🍫','🛍️','🚲','🚶','📚','🧶','🌷','⭐','🐈'];
+function iconPicker(current){
+ const label=document.createElement('label'),select=document.createElement('select');
+ label.append('アイコン　',select);
+ for(const icon of icons){const option=new Option(icon,icon);select.add(option)}
+ select.value=current;return label;
+}
+const newPicker=iconPicker('🪙');el('iconSlot').append(newPicker);
+el('pin').onchange=()=>{el('iconSlot').hidden=!el('pin').checked};
+function manage(data){
+ const panel=el('settings');panel.replaceChildren();
+ for(const [id,icon,name,amount] of presets(data)){
+  const form=document.createElement('form'),title=document.createElement('strong'),input=document.createElement('input'),apply=document.createElement('button'),remove=document.createElement('button');
+  form.className='manage';title.textContent=icon+' '+name;input.type='number';input.required=true;input.min=0;input.max=99999999;input.inputMode='numeric';input.value=amount;input.setAttribute('aria-label',name+'の金額（円）');
+  apply.textContent='保存';remove.textContent='削除';remove.type='button';
+  const picker=data.pins.some(p=>p[0]===id)?iconPicker(icon):null;
+  form.onsubmit=e=>{e.preventDefault();const latest=read();const pin=latest.pins.find(p=>p[0]===id);if(pin&&picker)pin[1]=picker.querySelector('select').value;latest.amounts??={};latest.amounts[id]=input.valueAsNumber;if(id==='lunch')el('price').value=input.value;save(latest,'ボタンの設定を保存しました')};
+  remove.onclick=()=>{if(remove.dataset.ready!=='yes'){remove.dataset.ready='yes';remove.textContent='削除する';return}const latest=read();if(base.some(b=>b[0]===id)){latest.hidden=[...(latest.hidden||[]),id]}else{latest.pins=latest.pins.filter(b=>b[0]!==id)}delete latest.amounts?.[id];save(latest,'ボタンを削除しました')};
+  form.append(title);if(picker)form.append(picker);form.append(input,apply,remove);panel.append(form);
+ }
+ for(const id of data.hidden||[]){const item=base.find(b=>b[0]===id);if(!item)continue;const restore=document.createElement('button');restore.textContent=item[2]+'を戻す';restore.onclick=()=>{const latest=read();latest.hidden=latest.hidden.filter(x=>x!==id);if(id==='lunch')el('price').value=item[3];save(latest,'ボタンを戻しました')};panel.append(restore)}
+}
+function render(){
+ const data=read(),rows=data.rows,selected=rows.filter(r=>r.date===day.value),now=today(),isToday=now===day.value;
+ el('month').textContent=sum(rows.filter(r=>r.date.startsWith(now.slice(0,7)))).toLocaleString('ja-JP');el('lifetime').textContent='累計　'+yen(sum(rows));el('sum').textContent=yen(sum(selected));el('heading').textContent=isToday?'今日のボタン':day.value+' のボタン';el('dayCaption').textContent=isToday?'今日の合計':'この日の合計';
+ const buttons=el('buttons');buttons.replaceChildren();
+ for(const [type,icon,name,amount] of presets(data)){const b=document.createElement('button'),entry=selected.find(r=>r.type===type),n=entry?.amount??money(type,amount);b.className='action';b.setAttribute('aria-pressed',String(!!entry));b.disabled=entry?!isToday:!usable(type);b.append(span(icon+' '+name),span((entry?'✓ ':n>=0?'＋':'')+(Number.isFinite(n)?yen(n):'―')));b.onclick=()=>{
+  const latest=read();
+  if(entry){if(day.value!==today())return render();latest.rows=latest.rows.filter(r=>r.id!==entry.id);save(latest,'記録を取り消しました')}
+  else record(latest,type,name,money(type,amount));
+ };buttons.append(b)}
+ manage(data);
+ const history=el('history');history.replaceChildren();if(!rows.length)history.textContent='記録すると、ここに並びます。';
+ for(const date of [...new Set(rows.map(r=>r.date))].sort().reverse()){const title=document.createElement('p');title.className='date';title.textContent=date.replaceAll('-','/');history.append(title);for(const r of rows.filter(x=>x.date===date).reverse()){const line=document.createElement('div'),del=document.createElement('button');line.className='line';del.textContent='取消';del.onclick=()=>{if(confirm(r.name+'の記録を取り消しますか？')){const latest=read();latest.rows=latest.rows.filter(x=>x.id!==r.id);save(latest,'取り消しました')}};line.append(span(r.name),span(yen(r.amount)),del);history.append(line)}}
+}
+el('value').oninput=()=>{const n=el('value').valueAsNumber;el('submit').textContent=el('value').validity.valid?'＋'+yen(n)+'を記録':'記録する'};
+el('form').onsubmit=e=>{e.preventDefault();if(!day.reportValidity())return;const data=read(),name=el('label').value.trim()||'その他の節約',amount=el('value').valueAsNumber;let type=null;if(el('pin').checked){let pin=data.pins.find(p=>p[2]===name&&(data.amounts?.[p[0]]??p[3])===amount);if(!pin){pin=[crypto.randomUUID(),newPicker.querySelector('select').value,name,amount];data.pins.push(pin)}type=pin[0];if(data.rows.some(r=>r.date===day.value&&r.type===type)){notify('このボタンは記録済みです');return}}if(record(data,type,name,amount)){e.target.reset();el('iconSlot').hidden=true;el('submit').textContent='記録する';el('custom').open=false}};
+for(const id of ['day','price','cost'])el(id).oninput=render;
+el('price').value=read().amounts?.lunch??500;
+window.addEventListener('storage',()=>{el('price').value=read().amounts?.lunch??500;render()});render();
+</script></html>
