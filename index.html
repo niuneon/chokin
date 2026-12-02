@@ -34,11 +34,21 @@ function save(data,msg){try{localStorage.setItem(key,JSON.stringify(data))}catch
 function money(type,amount){return type==='lunch'?Number(el('price').value)-Number(el('cost').value):amount}
 function usable(type){return day.checkValidity()&&(type!=='lunch'||(el('price').checkValidity()&&el('cost').checkValidity()))}
 const repeatable=new Set(['squat','dishes','laundry','tidy']);
-function record(data,type,name,amount){if(!usable(type))return false;if(type&&!repeatable.has(type)&&data.rows.some(r=>r.date===day.value&&r.type===type)){render();return false}data.rows.push({id:crypto.randomUUID(),date:day.value,type,name,amount});const count=data.rows.filter(row=>type?row.type===type:!row.type&&row.name===name).length;
+function canRepeat(data,id){
+ return repeatable.has(id)||data.pins.some(pin=>pin[0]===id&&pin[4]===true);
+}
+function frequency(repeats){
+ const label=document.createElement('label'),select=document.createElement('select');
+ label.append('押せる回数　',select);
+ select.add(new Option('1日1回','once'));select.add(new Option('何回でも','repeat'));
+ select.value=repeats?'repeat':'once';
+ return label;
+}
+function record(data,type,name,amount){if(!usable(type))return false;if(type&&!canRepeat(data,type)&&data.rows.some(r=>r.date===day.value&&r.type===type)){render();return false}data.rows.push({id:crypto.randomUUID(),date:day.value,type,name,amount});const count=data.rows.filter(row=>type?row.type===type:!row.type&&row.name===name).length;
  const message=name+'、これで '+count+' 回目！';
 
  viewedPage=null;
- const saved=save(data,message);if(saved&&repeatable.has(type))offerUndo(data.rows[data.rows.length-1].id);return saved}
+ const saved=save(data,message);if(saved&&canRepeat(data,type))offerUndo(data.rows[data.rows.length-1].id);return saved}
 function span(s){const node=document.createElement('span');node.textContent=s;return node}
 function presets(data){
  return [...base,...data.pins].filter(([id])=>!data.hidden?.includes(id)).map(([id,icon,name,amount])=>[id,icon,name,data.amounts?.[id]??amount]);
@@ -50,7 +60,7 @@ function iconPicker(current){
  for(const icon of icons){const option=new Option(icon,icon);select.add(option)}
  select.value=current;return label;
 }
-const newPicker=iconPicker('🪙');el('iconSlot').append(newPicker);
+const newPicker=iconPicker('🪙');const newFrequency=frequency(false);el('iconSlot').append(newPicker,newFrequency);
 el('pin').onchange=()=>{el('iconSlot').hidden=!el('pin').checked};
 function manage(data){
  const panel=el('settings');panel.replaceChildren();
@@ -59,9 +69,10 @@ function manage(data){
   form.className='manage';title.textContent=icon+' '+name;input.type='text';input.required=true;input.pattern='[0-9]*';input.maxLength=8;input.inputMode='numeric';input.value=amount;input.setAttribute('aria-label',name+'の金額（円）');
   apply.textContent='保存';remove.textContent='削除';remove.type='button';
   const picker=data.pins.some(p=>p[0]===id)?iconPicker(icon):null;
-  form.onsubmit=e=>{e.preventDefault();const latest=read();const pin=latest.pins.find(p=>p[0]===id);if(pin&&picker)pin[1]=picker.querySelector('select').value;latest.amounts??={};latest.amounts[id]=Number(input.value);if(id==='lunch')el('price').value=input.value;save(latest,'ボタンの設定を保存しました')};
+  const mode=picker?frequency(canRepeat(data,id)):null;
+  form.onsubmit=e=>{e.preventDefault();const latest=read();const pin=latest.pins.find(p=>p[0]===id);if(pin&&picker){pin[1]=picker.querySelector('select').value;pin[4]=mode.querySelector('select').value==='repeat'}latest.amounts??={};latest.amounts[id]=Number(input.value);if(id==='lunch')el('price').value=input.value;save(latest,'ボタンの設定を保存しました')};
   remove.onclick=()=>{if(remove.dataset.ready!=='yes'){remove.dataset.ready='yes';remove.textContent='削除する';return}const latest=read();if(base.some(b=>b[0]===id)){latest.hidden=[...(latest.hidden||[]),id]}else{latest.pins=latest.pins.filter(b=>b[0]!==id)}delete latest.amounts?.[id];save(latest,'ボタンを削除しました')};
-  form.append(title);if(picker)form.append(picker);form.append(input,apply,remove);panel.append(form);
+  form.append(title);if(picker)form.append(picker,mode);form.append(input,apply,remove);panel.append(form);
  }
  for(const id of data.hidden||[]){const item=base.find(b=>b[0]===id);if(!item)continue;const restore=document.createElement('button');restore.textContent=item[2]+'を戻す';restore.onclick=()=>{const latest=read();latest.hidden=latest.hidden.filter(x=>x!==id);if(id==='lunch')el('price').value=item[3];save(latest,'ボタンを戻しました')};panel.append(restore)}
 }
@@ -73,14 +84,33 @@ const stampsPerPage=20;
 let viewedPage=null;
 function turnPage(step){
  const rows=read().rows;
- viewedPage=(viewedPage??lastPage(rows))+step;
+ const {count}=stampTotals(rows);
+ viewedPage=(viewedPage??lastPage(count))+step;
  renderStamps(rows);
 }
-function lastPage(rows){return Math.max(0,Math.ceil(rows.length/stampsPerPage)-1)}
+function lastPage(count){return Math.max(0,Math.ceil(count/stampsPerPage)-1)}
+function stampTotals(rows){
+ let total=0,count=0;
+ const batches=[];
+ for(const row of [...rows].sort((a,b)=>a.date.localeCompare(b.date))){
+  total+=row.amount;
+  const next=Math.max(0,Math.floor(total/100));
+  if(next>count)batches.push({row,end:next});
+  if(next<count){
+   while(batches.length && batches[batches.length-1].end>next){
+    const batch=batches.pop();
+    if(next>(batches[batches.length-1]?.end??0)){batch.end=next;batches.push(batch);break}
+   }
+  }
+  count=next;
+ }
+ return {count,total,batches};
+}
 el('prevPage').onclick=()=>turnPage(-1);
 el('nextPage').onclick=()=>turnPage(1);
 function renderStamps(rows){
- const last=lastPage(rows);
+ const {count,total,batches}=stampTotals(rows);
+ const last=lastPage(count);
  const page=Math.max(0,Math.min(viewedPage??last,last));
  if(viewedPage!==null)viewedPage=page;
  el('prevPage').disabled=page===0;
@@ -89,7 +119,10 @@ function renderStamps(rows){
  const start=page*stampsPerPage;
  const grid=el('stamps');
  grid.replaceChildren();
- for(const row of rows.slice(start,start+stampsPerPage)){
+ let batchIndex=batches.findIndex(batch=>batch.end>start);
+ for(let i=start;i<Math.min(count,start+stampsPerPage);i++){
+  if(i>=batches[batchIndex].end)batchIndex++;
+  const row=batches[batchIndex].row;
   const [weekday,glyph,color]=stampDesigns[new Date(row.date+'T12:00:00Z').getUTCDay()];
   const mark=document.createElement('i');
   mark.className='ink';
@@ -105,7 +138,7 @@ function renderStamps(rows){
   slot.setAttribute('aria-hidden','true');
   grid.append(slot);
  }
- el('stampCount').textContent=rows.length?'集めたスタンプ '+rows.length+'個':'最初の記録でここにスタンプが付きます。';
+ el('stampCount').textContent='集めたスタンプ '+count+'個 ｜ 次のスタンプまで あと'+yen((count+1)*100-total);
 }
 let editingWish=null;
 function goals(d){
@@ -151,7 +184,7 @@ function render(){
  renderWishes(data);
  renderStamps(rows);
  const buttons=el('buttons');buttons.replaceChildren();
- for(const [type,icon,name,amount] of presets(data)){const b=document.createElement('button'),entry=!repeatable.has(type)?selected.find(r=>r.type===type):null,n=entry?.amount??money(type,amount);b.className='action';b.setAttribute('aria-pressed',String(!!entry));b.disabled=entry?!isToday:!usable(type);b.append(span(icon+' '+name),span((entry?'✓ ':n>=0?'＋':'')+(Number.isFinite(n)?yen(n):'―')));b.onclick=e=>{
+ for(const [type,icon,name,amount] of presets(data)){const b=document.createElement('button'),entry=!canRepeat(data,type)?selected.find(r=>r.type===type):null,n=entry?.amount??money(type,amount);b.className='action';b.setAttribute('aria-pressed',String(!!entry));b.disabled=entry?!isToday:!usable(type);b.append(span(icon+' '+name),span((entry?'✓ ':n>=0?'＋':'')+(Number.isFinite(n)?yen(n):'―')));b.onclick=e=>{
   const latest=read();
   if(entry){if(day.value!==today())return render();latest.rows=latest.rows.filter(r=>r.id!==entry.id);save(latest,'記録を取り消しました')}
   else record(latest,type,name,money(type,amount));
@@ -161,7 +194,7 @@ function render(){
  for(const date of [...new Set(rows.map(r=>r.date))].sort().reverse()){const title=document.createElement('p');title.className='date';title.textContent=date.replaceAll('-','/');history.append(title);for(const r of rows.filter(x=>x.date===date).reverse()){const line=document.createElement('div'),del=document.createElement('button');line.className='line';del.textContent='取消';del.onclick=()=>{if(confirm(r.name+'の記録を取り消しますか？')){const latest=read();latest.rows=latest.rows.filter(x=>x.id!==r.id);save(latest,'取り消しました')}};line.append(span(r.name),span(yen(r.amount)),del);history.append(line)}}
 }
 el('value').oninput=()=>{const n=Number(el('value').value);el('value').setCustomValidity(el('value').value && n===0?'1円以上を入力してください':'');el('submit').textContent=el('value').validity.valid?'＋'+yen(n)+'を記録':'記録する'};
-el('form').onsubmit=e=>{e.preventDefault();if(!day.reportValidity())return;const data=read(),name=el('label').value.trim()||'その他の節約',amount=Number(el('value').value);let type=null;if(el('pin').checked){let pin=data.pins.find(p=>p[2]===name&&(data.amounts?.[p[0]]??p[3])===amount);if(!pin){pin=[crypto.randomUUID(),newPicker.querySelector('select').value,name,amount];data.pins.push(pin)}type=pin[0];if(data.rows.some(r=>r.date===day.value&&r.type===type)){notify('このボタンは記録済みです');return}}if(record(data,type,name,amount)){e.target.reset();el('iconSlot').hidden=true;el('submit').textContent='記録する';el('custom').open=false}};
+el('form').onsubmit=e=>{e.preventDefault();if(!day.reportValidity())return;const data=read(),name=el('label').value.trim()||'その他の節約',amount=Number(el('value').value);let type=null;if(el('pin').checked){const repeats=newFrequency.querySelector('select').value==='repeat';let pin=data.pins.find(p=>Boolean(p[4])===repeats&&p[2]===name&&(data.amounts?.[p[0]]??p[3])===amount);if(!pin){pin=[crypto.randomUUID(),newPicker.querySelector('select').value,name,amount,repeats];data.pins.push(pin)}type=pin[0];if(!canRepeat(data,type)&&data.rows.some(r=>r.date===day.value&&r.type===type)){notify('このボタンは記録済みです');return}}if(record(data,type,name,amount)){e.target.reset();el('iconSlot').hidden=true;el('submit').textContent='記録する';el('custom').open=false}};
 for(const id of ['day','price','cost'])el(id).oninput=render;
 el('price').value=read().amounts?.lunch??500;
 async function resizeGoalPhoto(file){
